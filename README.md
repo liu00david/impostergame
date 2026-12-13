@@ -26,10 +26,10 @@ One or more **Spies** have infiltrated a team of **Operatives**. Everyone is giv
 | Layer | Technology |
 |---|---|
 | Frontend | Next.js (App Router), React, Tailwind CSS |
-| Realtime (online mode) | [PartyKit](https://partykit.io) — persistent WebSocket server |
+| Realtime (online mode) | [PartyServer](https://github.com/cloudflare/partykit/tree/main/packages/partyserver) on Cloudflare Workers (Durable Objects) |
 | Client WebSocket | `partysocket/react` (`usePartySocket`) |
 | State (pass & play) | React `useReducer` via `GameContext` |
-| Deployment | Vercel (Next.js) + PartyKit cloud (party server) |
+| Deployment | Vercel (Next.js) + Cloudflare Workers via `wrangler` (party server) |
 
 ---
 
@@ -124,11 +124,11 @@ The local PartyKit server runs at `ws://localhost:1999`.
 # Deploy Next.js to Vercel (standard)
 vercel
 
-# Deploy PartyKit server (required after any changes to party/index.ts or src/lib/wordData.ts)
+# Deploy party server to Cloudflare with wrangler (required after any changes to party/index.ts or src/lib/wordData.ts)
 npm run deploy:party
 ```
 
-> **Note:** The Next.js frontend and PartyKit server are deployed independently. Any changes to `party/index.ts` or `src/lib/wordData.ts` require `npm run deploy:party` to take effect in production.
+> **Note:** The Next.js frontend and the party server are deployed independently. (Hosted PartyKit shut down in Oct 2026; the server now runs as the `spyhunt` Worker.) Any changes to `party/index.ts` or `src/lib/wordData.ts` require `npm run deploy:party` to take effect in production.
 
 ---
 

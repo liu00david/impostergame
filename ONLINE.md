@@ -157,6 +157,6 @@ Once the game has started (phase ≠ `lobby`):
 
 | Variable | Dev | Production |
 |---|---|---|
-| `NEXT_PUBLIC_PARTYKIT_HOST` | `localhost:1999` | `spyhunt.{username}.partykit.dev` |
+| `NEXT_PUBLIC_PARTYKIT_HOST` | `localhost:1999` | `spyhunt.davidliu-stuy.workers.dev` |
 
-Set in `.env.local`. PartyKit dev server runs on port 1999 alongside Next.js (`npm run dev` uses `concurrently`).
+Set in `.env.local`. The party server (`wrangler dev`) runs on port 1999 alongside Next.js (`npm run dev` uses `concurrently`).

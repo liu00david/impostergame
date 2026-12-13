@@ -1,4 +1,5 @@
-import type * as Party from 'partykit/server'
+import { Server, routePartykitRequest } from 'partyserver'
+import type { Connection, WSMessage } from 'partyserver'
 import type {
   OnlineGameState,
   OnlinePlayer,
@@ -60,15 +61,11 @@ const initialState = (): OnlineGameState => ({
 
 const DISCONNECT_GRACE_MS = 300_000 // 5 minutes
 
-export default class SpyhuntServer implements Party.Server {
-  state: OnlineGameState
+export class SpyhuntServer extends Server<Env> {
+  state: OnlineGameState = initialState()
   usedWords: Map<string, Set<string>> = new Map()
   timerInterval: ReturnType<typeof setInterval> | null = null
   disconnectTimers: Map<string, ReturnType<typeof setTimeout>> = new Map()
-
-  constructor(readonly room: Party.Room) {
-    this.state = initialState()
-  }
 
   // Assign host to next best player and broadcast HOST_CHANGED if someone new gets it
   reassignHost(previousHostId: string) {
@@ -78,7 +75,7 @@ export default class SpyhuntServer implements Party.Server {
       ?? this.state.players.sort((a, b) => a.order - b.order)[0]
     if (nextHost) {
       nextHost.isHost = true
-      this.broadcast({ type: 'HOST_CHANGED', newHostName: nextHost.name })
+      this.broadcastMsg({ type: 'HOST_CHANGED', newHostName: nextHost.name })
     }
   }
 
@@ -90,26 +87,26 @@ export default class SpyhuntServer implements Party.Server {
     }
   }
 
-  broadcast(msg: ServerMessage) {
-    this.room.broadcast(JSON.stringify(msg))
+  broadcastMsg(msg: ServerMessage) {
+    this.broadcast(JSON.stringify(msg))
   }
 
-  sendTo(conn: Party.Connection, msg: ServerMessage) {
+  sendTo(conn: Connection, msg: ServerMessage) {
     conn.send(JSON.stringify(msg))
   }
 
-  onConnect(conn: Party.Connection) {
+  onConnect(conn: Connection) {
     // Mark player as connected if they're reconnecting
     const existing = this.state.players.find(p => p.id === conn.id)
     if (existing) {
       existing.isConnected = true
-      this.broadcast({ type: 'STATE', state: this.state })
+      this.broadcastMsg({ type: 'STATE', state: this.state })
     }
     // Send current state to the new connection
     this.sendTo(conn, { type: 'STATE', state: this.state })
   }
 
-  onClose(conn: Party.Connection) {
+  onClose(conn: Connection) {
     const player = this.state.players.find(p => p.id === conn.id)
     if (!player) return
 
@@ -122,7 +119,7 @@ export default class SpyhuntServer implements Party.Server {
       this.reassignHost(conn.id)
     }
 
-    this.broadcast({ type: 'STATE', state: this.state })
+    this.broadcastMsg({ type: 'STATE', state: this.state })
 
     // Grace period before actually removing/demoting
     const timer = setTimeout(() => {
@@ -132,13 +129,14 @@ export default class SpyhuntServer implements Party.Server {
         this.state.players = this.state.players.filter(p => p.id !== conn.id)
       }
       this.resetIfEmpty()
-      this.broadcast({ type: 'STATE', state: this.state })
+      this.broadcastMsg({ type: 'STATE', state: this.state })
     }, DISCONNECT_GRACE_MS)
 
     this.disconnectTimers.set(conn.id, timer)
   }
 
-  onMessage(message: string, sender: Party.Connection) {
+  onMessage(sender: Connection, message: WSMessage) {
+    if (typeof message !== 'string') return
     const msg = JSON.parse(message) as ClientMessage
 
     switch (msg.type) {
@@ -168,7 +166,7 @@ export default class SpyhuntServer implements Party.Server {
           matchByName.id = sender.id
           matchByName.isConnected = true
           this.sendTo(sender, { type: 'STATE', state: this.state })
-          this.broadcast({ type: 'STATE', state: this.state })
+          this.broadcastMsg({ type: 'STATE', state: this.state })
           break
         }
 
@@ -189,7 +187,7 @@ export default class SpyhuntServer implements Party.Server {
             if (existing) this.state.players = this.state.players.filter(p => p.id !== sender.id)
             matchByName.id = sender.id
             matchByName.isConnected = true
-            this.broadcast({ type: 'STATE', state: this.state })
+            this.broadcastMsg({ type: 'STATE', state: this.state })
             break
           }
         }
@@ -213,7 +211,7 @@ export default class SpyhuntServer implements Party.Server {
             this.state.selectedCounts = [1]
           }
         }
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
 
@@ -224,7 +222,7 @@ export default class SpyhuntServer implements Party.Server {
         this.state.selectedCounts = already
           ? this.state.selectedCounts.filter(c => c !== count)
           : ([...this.state.selectedCounts, count].sort() as (1 | 2 | 3)[])
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
 
@@ -232,7 +230,7 @@ export default class SpyhuntServer implements Party.Server {
         if (!this.isHost(sender.id)) break
         this.state.selectedCategory = msg.category
         this.state.useRandomCategory = false
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
 
@@ -240,14 +238,14 @@ export default class SpyhuntServer implements Party.Server {
         if (!this.isHost(sender.id)) break
         this.state.useRandomCategory = true
         this.state.selectedCategory = null
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
 
       case 'UPDATE_SETTINGS': {
         if (!this.isHost(sender.id)) break
         this.state.settings = { ...this.state.settings, ...msg.settings }
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
 
@@ -296,7 +294,7 @@ export default class SpyhuntServer implements Party.Server {
         this.state.ballots = []
         this.state.elapsedSeconds = 0
 
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
 
@@ -309,7 +307,7 @@ export default class SpyhuntServer implements Party.Server {
             this.state.phase = 'game'
             this.startTimer()
           }
-          this.broadcast({ type: 'STATE', state: this.state })
+          this.broadcastMsg({ type: 'STATE', state: this.state })
         }
         break
       }
@@ -319,7 +317,7 @@ export default class SpyhuntServer implements Party.Server {
         if (this.state.phase !== 'reveal') break
         this.state.phase = 'game'
         this.startTimer()
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
 
@@ -329,7 +327,7 @@ export default class SpyhuntServer implements Party.Server {
         this.state.elapsedSeconds = 0
         this.state.phase = 'debrief'
         this.startTimer()
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
 
@@ -337,7 +335,7 @@ export default class SpyhuntServer implements Party.Server {
         if (!this.isHost(sender.id)) break
         this.stopTimer()
         this.state.phase = 'vote'
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
 
@@ -349,7 +347,7 @@ export default class SpyhuntServer implements Party.Server {
         if (this.state.players.every(p => p.hasVoted)) {
           this.state.phase = 'results'
         }
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
 
@@ -357,7 +355,7 @@ export default class SpyhuntServer implements Party.Server {
         if (!this.isHost(sender.id)) break
         if (this.state.phase !== 'vote') break
         this.state.phase = 'results'
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
 
@@ -375,7 +373,7 @@ export default class SpyhuntServer implements Party.Server {
           settings: this.state.settings,
         }
         this.state = { ...initialState(), ...preserved }
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
 
@@ -404,7 +402,7 @@ export default class SpyhuntServer implements Party.Server {
           }
         }
         this.resetIfEmpty()
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
 
@@ -413,7 +411,7 @@ export default class SpyhuntServer implements Party.Server {
         // Kick every non-host player
         for (const p of this.state.players) {
           if (p.id === sender.id) continue
-          const conn = this.room.getConnection(p.id)
+          const conn = this.getConnection(p.id)
           if (conn) { this.sendTo(conn, { type: 'KICKED' }); conn.close() }
         }
         // Clear all players and reset
@@ -429,15 +427,15 @@ export default class SpyhuntServer implements Party.Server {
         // Demote current host, promote new one
         this.state.players.forEach(p => { p.isHost = false })
         newHost.isHost = true
-        this.broadcast({ type: 'HOST_CHANGED', newHostName: newHost.name })
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'HOST_CHANGED', newHostName: newHost.name })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
 
       case 'KICK_PLAYER': {
         if (!this.isHost(sender.id)) break
         const kicked = this.state.players.find(p => p.id === msg.playerId)
-        const kickedConn = this.room.getConnection(msg.playerId)
+        const kickedConn = this.getConnection(msg.playerId)
         // Notify and close the kicked connection
         if (kickedConn) {
           this.sendTo(kickedConn, { type: 'KICKED' })
@@ -461,7 +459,7 @@ export default class SpyhuntServer implements Party.Server {
           }
         }
         this.resetIfEmpty()
-        this.broadcast({ type: 'STATE', state: this.state })
+        this.broadcastMsg({ type: 'STATE', state: this.state })
         break
       }
     }
@@ -475,7 +473,7 @@ export default class SpyhuntServer implements Party.Server {
     this.stopTimer()
     this.timerInterval = setInterval(() => {
       this.state.elapsedSeconds++
-      this.broadcast({ type: 'STATE', state: this.state })
+      this.broadcastMsg({ type: 'STATE', state: this.state })
     }, 1000)
   }
 
@@ -486,3 +484,14 @@ export default class SpyhuntServer implements Party.Server {
     }
   }
 }
+
+// Worker entry: routes /parties/main/<room> to the SpyhuntServer Durable Object
+// (binding "Main" -> party "main", the partysocket default, so clients are unchanged).
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    return (
+      (await routePartykitRequest(request, env)) ??
+      new Response('Not Found', { status: 404 })
+    )
+  },
+} satisfies ExportedHandler<Env>
